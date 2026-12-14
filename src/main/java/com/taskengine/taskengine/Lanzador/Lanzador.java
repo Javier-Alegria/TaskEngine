@@ -269,7 +269,7 @@ public class Lanzador {
      * Comprueba el proceso sin bloquear. El controlador la llama periodicamente
      *  - Lee lo que haya disponible en stdout/stderr (si se capturan)
      *  - Si el proceso ha terminado, lee lo que quede, guarda codigo, fin, duracion y estado
-     * @return True JUSTO EN LA LLAMADA en la que se detecta que el proceso ha terminado
+     * @return True - Justo en la llamada en la que se detecta que el proceso ha terminado
      */
     public boolean actualizar() {
         boolean terminado = false;

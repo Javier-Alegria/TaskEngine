@@ -13,6 +13,7 @@ import javafx.collections.ObservableList;
 import javafx.event.ActionEvent;
 import javafx.fxml.FXML;
 import javafx.scene.control.*;
+import javafx.scene.layout.HBox;
 import javafx.scene.layout.VBox;
 import javafx.stage.FileChooser;
 import javafx.util.Duration;
@@ -27,11 +28,15 @@ import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
 
+import javafx.application.Platform;
+import java.lang.Thread;
+
 
 public class MainController {
     private static final String TEXT_ANALYZER = "Text Analyzer";
     private static final String PRIME_BENCHMARK = "Prime Benchmark";
     private static final String PIPELINE = "Pipeline: PrimeBenchMark -> TextAnalyzer";
+    private static final String BENCHMARK_BLOQUES = "Prime Benchmark -> por bloques";
 
     // Variables para modo noche
     private static boolean modoNoche;
@@ -63,8 +68,8 @@ public class MainController {
     private long inicioTiempoTotal;
     private Timeline contadorTiempoTotal;
 
-    // Comprobación periodica de los procesos (sin hilos: se ejecuta en el hilo de JavaFX)
-    private Timeline monitor;
+    private Thread monitor;
+    private volatile boolean monitorActivo;
 
     // Panel 1
     @FXML private ComboBox<String> cmbTarea;
@@ -75,7 +80,7 @@ public class MainController {
     // Panel 2
     @FXML private VBox configTextAnalyzer;
     @FXML private VBox configPrimeBenchmark;
-    @FXML private VBox configPipe;      //Añadido
+    @FXML private VBox configPipe;
     @FXML private VBox cajaFichero;
     @FXML private VBox cajaTextoStdin;
     @FXML private TextField txtFichero;
@@ -84,6 +89,13 @@ public class MainController {
     @FXML private TextField txtLimiteN;
     @FXML private TextField txtLimiteNPipe;
     @FXML private TextField txtPalabraPipe;
+
+        // 2.4 -> Benchmark por Bloques (NUEVO)
+    @FXML private HBox configBenchBloques;
+    @FXML private TextField txtLimiteN2;
+    @FXML private TextField txtBloques;
+    @FXML private TextField txtHilos;
+
 
     // Panel 3
     @FXML private ToggleButton tglParalelo;
@@ -99,7 +111,15 @@ public class MainController {
     @FXML private TextField txtArchivoStderr;
     @FXML private TitledPane tpRedirecciones;
 
+    // Paneles 3 y 4 del Benchmark por Bloques
+    @FXML private HBox cajaPanelesBenchBloques;
+    @FXML private Button btnDetenerBloque;
+
+    @FXML private VBox cajaMonitorConBloques;
+
     // Panel 5
+    @FXML private VBox cajaMonitor;
+
     @FXML private TableView<Lanzador> tblProcesos;
     @FXML private TableColumn<Lanzador, Integer> colId;
     @FXML private TableColumn<Lanzador, Long> colPid;
@@ -148,16 +168,13 @@ public class MainController {
         actualizarEstadisticas();
 
         // las constantes son la unica fuente del texto
-        cmbTarea.getItems().setAll(TEXT_ANALYZER, PRIME_BENCHMARK, PIPELINE);
+        cmbTarea.getItems().setAll(TEXT_ANALYZER, PRIME_BENCHMARK, PIPELINE, BENCHMARK_BLOQUES);
         cmbTarea.setValue(TEXT_ANALYZER);
 
         cmbTarea.valueProperty().addListener((obs, anterior, nueva) -> actualizarTarea(nueva));
         actualizarTarea(cmbTarea.getValue());
 
-        // Cada 100 ms se revisan los procesos en ejecucion: se lee su salida disponible
-        // y se detecta si han terminado. Asi la ventana no se congela y se puede usar destroy()
-        monitor = new Timeline(new KeyFrame(Duration.millis(100), e -> revisarProcesos()));
-        monitor.setCycleCount(Timeline.INDEFINITE);
+        crearThreadMonitor();
 
         modoNoche = false;
     }
@@ -232,10 +249,52 @@ public class MainController {
             lanzarSiguienteSecuencial();
         }
 
-        monitor.play();
+        // Arrancar el hilo
+        iniciarMonitor();
+
         comprobarFinDeLote();
         actualizarEstadisticas();
         tblProcesos.refresh();
+    }
+
+    private void iniciarMonitor() {
+        if (monitor == null || !monitor.isAlive()) {
+            monitorActivo = true;
+
+            crearThreadMonitor();
+            monitor.start();
+        } else {
+            System.err.println("El monitor '" + monitor.getName() + "' ya está activo.");
+        }
+    }
+
+    /**
+     * Crea el hilo que supervisa periódicamente los procesos en segundo plano.
+     *
+     * <p>El hilo llama a {@code revisarProcesosEnFondo()} mientras
+     * {@code monitorActivo} sea {@code true}, y espera 100 milisegundos entre
+     * revisiones. Si se interrumpe durante la espera, restaura el estado de
+     * interrupción y finaliza el bucle.</p>
+     *
+     * <p>El hilo se configura como daemon para que no impida que la aplicación
+     * termine cuando el resto de los hilos haya finalizado. Este método crea y
+     * configura el hilo, pero no lo inicia.</p>
+     */
+    private void crearThreadMonitor() {
+        monitor = new Thread(() -> { //La lambda contiene el trabajo que ese hilo repetirá.
+            while (monitorActivo) {
+                revisarProcesosEnFondo();
+
+                try {
+                    Thread.sleep(100);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    monitorActivo = false;
+                }
+            }
+        }, "monitor-procesos");
+
+        monitor.setDaemon(true);
     }
 
     /** Lanza una ejecucion y actualiza los contadores
@@ -299,27 +358,38 @@ public class MainController {
 
 
     // =====================================================================
-    //                 SEGUIMIENTO DE LOS PROCESOS (Timeline)
+    //                 SEGUIMIENTO DE LOS PROCESOS
     // =====================================================================
 
-    /** Lo ejecuta el Timeline cada 100 ms. */
-    private void revisarProcesos() {
-        boolean algunoTerminado = false;
+    // La idea es que ese trabajo deje de ejecutarse en el hilo de JavaFX.
+    /**
+     * Recorre 'loteActual' y llama a 'l.actualizar()'. Ese metodo de 'Lanzador' comprueba si el proceso sigue
+     * activo, recoge la salida disponible y detecta si ha terminado.
+     */
+    private void revisarProcesosEnFondo() {
+        List<Lanzador> terminadosAhora = new ArrayList<>();
 
         for (Lanzador l : loteActual) {
-            if (l.actualizar()) {              // true = acaba de terminar
-                procesoTerminado(l);
-                algunoTerminado = true;
+            if (l.actualizar()) {
+                terminadosAhora.add(l);
             }
         }
 
-        // Mostrar la salida en vivo de la fila seleccionada
+        Platform.runLater(() -> actualizarInterfazTrasRevision(terminadosAhora));
+    }
+
+    private void actualizarInterfazTrasRevision(List<Lanzador> terminadosAhora) {
+        for (Lanzador l : terminadosAhora) {
+            procesoTerminado(l);
+        }
+
         Lanzador seleccionado = tblProcesos.getSelectionModel().getSelectedItem();
-        if (seleccionado != null && (seleccionado.getEstado() == Estado.EJECUTANDO || algunoTerminado)) {
+        if (seleccionado != null
+                && (seleccionado.getEstado() == Estado.EJECUTANDO || !terminadosAhora.isEmpty())) {
             mostrarSalidas(seleccionado);
         }
 
-        if (algunoTerminado) {
+        if (!terminadosAhora.isEmpty()) {
             tblProcesos.refresh();
             actualizarEstadisticas();
             comprobarFinDeLote();
@@ -348,8 +418,11 @@ public class MainController {
         lblPorcentaje.setText(Math.round(progreso * 100) + "%");
 
         if (!hayLoteEnCurso()) {
-            monitor.stop();
-            if (contadorTiempoTotal != null) contadorTiempoTotal.stop();
+            // Detener el hilo
+            monitorActivo = false;
+
+            monitor.interrupt();
+            contadorTiempoTotal.stop();
         }
     }
 
@@ -448,7 +521,7 @@ public class MainController {
             mostrarSalidas(text);
         }
 
-        monitor.play();
+        iniciarMonitor();
         comprobarFinDeLote();
         actualizarEstadisticas();
         tblProcesos.refresh();
@@ -480,6 +553,11 @@ public class MainController {
         // y lo marcara como CANCELADO. Si estaba EN_ESPERA, ya esta cancelado
         tblProcesos.refresh();
         comprobarFinDeLote();
+    }
+
+    @FXML
+    private void detenerEjecucionBloque() {
+
     }
 
     // =====================================================================
@@ -523,6 +601,15 @@ public class MainController {
     private void avisar(String mensaje) {
         txtStderr.setText("[DataForge] " + mensaje);
     }
+
+
+
+
+
+
+
+
+
 
     // =====================================================================
     //                       CONFIGURACION DE LA GUI
@@ -606,7 +693,7 @@ public class MainController {
         }
     }
 
-    /** Muestra u oculta los campos segun las opciones de redireccion elegidas */
+    /** Muestra u oculta los campos segun las opciones de redirección elegidas */
     private void actualizarArchivos() {
         boolean verStdout = OPCION_FICHERO.equals(cmbStdout.getValue());
         boolean verStderr = OPCION_FICHERO.equals(cmbStderr.getValue());
@@ -630,24 +717,33 @@ public class MainController {
         boolean esTextAnalyzer = TEXT_ANALYZER.equals(tarea);
         boolean esPrime = PRIME_BENCHMARK.equals(tarea);
         boolean esPipe = PIPELINE.equals(tarea);
+        boolean esBenchBloques = BENCHMARK_BLOQUES.equals(tarea);
 
         //Panel 2: solo la configuracion de la tarea elegida
 
         mostrar(configTextAnalyzer, esTextAnalyzer);
         mostrar(configPrimeBenchmark, esPrime);
         mostrar(configPipe, esPipe);
+        mostrar(configBenchBloques, esBenchBloques);
 
+        // Muestra los paneles 3 y 4
+        mostrar(cajaPanelesBenchBloques, esBenchBloques);
         // El Pipeline se lanza una sola vez: sin numero de procesos ni modo secuencial/paralelo
-        //En este metodo javi configurara la GUI
-        mostrar(cajaModo, !esPipe);
+        mostrar(cajaModo, !esBenchBloques && !esPipe);
+        mostrar(cajaMonitor, !esBenchBloques);
+        mostrar(cajaMonitorConBloques, esBenchBloques);
+        mostrar(btnDetenerBloque, esBenchBloques);
 
         if (esTextAnalyzer) {
             lblDescripcion.setText("Analiza un fichero de texto y devuelve estadisticas por la salida estandar");
         } else if (esPrime) {
             lblDescripcion.setText("Calcula los numeros primos hasta N y mide el tiempo de ejecucion");
-        } else{
+        } else if (esPipe){
             lblDescripcion.setText("La salida de Prime Benchmark pasa por una tubería a Text Analyzer, " +
                     "que la analiza y busca la palabra indicada");
+        } else {
+            lblDescripcion.setText("Mismo cálculo que Prime Benchmark, " +
+                    "para realizar el cálculo, se divide el intervalo 2..N en el número de bloques indicado en la configuración.");
         }
 
         actualizarArchivos();

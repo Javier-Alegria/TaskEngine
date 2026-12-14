@@ -64,6 +64,7 @@
                                 <String fx:value="Text Analyzer"/>
                                 <String fx:value="Prime Benchmark"/>
                                 <String fx:value="Pipeline: PrimeBenchMark -> TextAnalyzer"/>
+                                <String fx:value="Prime Benchmark -> por bloques" />
                             </FXCollections>
                         </items>
                     </ComboBox>
@@ -103,6 +104,22 @@
                         <TextField fx:id="txtPalabraPipe" promptText="Ej.: primos"/>
                     </VBox>
 
+                    <!-- Config Ejecución de Benchmark por Bloques -->
+                    <HBox fx:id="configBenchBloques" spacing="12.0">
+                        <VBox spacing="6.0" HBox.hgrow="ALWAYS">
+                            <Label text="Límite N" />
+                            <TextField fx:id="txtLimiteN2" promptText="1000000" />
+                        </VBox>
+                        <VBox spacing="6.0" HBox.hgrow="ALWAYS">
+                            <Label text="Bloques" />
+                            <TextField fx:id="txtBloques" promptText="20" />
+                        </VBox>
+                        <VBox spacing="6.0" HBox.hgrow="ALWAYS">
+                            <Label text="Número de hilos" />
+                            <TextField fx:id="txtHilos" promptText="4" />
+                        </VBox>
+                    </HBox>
+
                 </VBox>
 
 
@@ -126,6 +143,7 @@
                     </VBox>
 
                     <Region VBox.vgrow="ALWAYS"/>
+                    <Button fx:id="btnDetenerBloque" text="Detener ejecucion" maxWidth="Infinity" onAction="#detenerEjecucionBloque"/>
                     <Button fx:id="btnIniciar" text="Iniciar ejecución" maxWidth="Infinity" onAction="#iniciarEjecucion"/>
                 </VBox>
 
@@ -178,8 +196,79 @@
                 </VBox>
             </HBox>
 
+
+
+            <!-- ===== PANELES 3 y 4 ===== -->
+            <HBox spacing="14.0" fx:id="cajaPanelesBenchBloques">
+                <!-- 3. PRIORIDAD DE LOS HILOS -->
+                <VBox prefWidth="250.0" spacing="6.0" styleClass="card">
+                    <Label maxWidth="1.7976931348623157E308" styleClass="section-title" text="3. PRIORIDAD DE LOS HILOS" />
+                    <Label text="Prioridad | selector 1–10" />
+                    <ComboBox fx:id="cmbPrioridad" maxWidth="1.7976931348623157E308" value="5 · Normal">
+                        <items>
+                            <FXCollections fx:factory="observableArrayList">
+                                <String fx:value="1 (Mínima)" />
+                                <String fx:value="2" />
+                                <String fx:value="3" />
+                                <String fx:value="4" />
+                                <String fx:value="5 (Normal)" />
+                                <String fx:value="6" />
+                                <String fx:value="7" />
+                                <String fx:value="8" />
+                                <String fx:value="9" />
+                                <String fx:value="10 (Máxima)" />
+                            </FXCollections>
+                        </items>
+                    </ComboBox>
+                    <Label text="Se aplica a los hilos de cálculo" />
+                </VBox>
+
+                <!-- 4. FORMA DE IMPLEMENTACIÓN -->
+                <VBox prefHeight="162.0" spacing="8.0" styleClass="card" HBox.hgrow="ALWAYS">
+                    <Label maxWidth="1.7976931348623157E308" prefHeight="23.0" prefWidth="742.0" styleClass="section-title" text="4. FORMA DE IMPLEMENTACIÓN" />
+                    <ComboBox fx:id="cmbImplementacion" maxWidth="1.7976931348623157E308" prefHeight="25.0" prefWidth="784.0" promptText="Elige una implementación">
+                        <items>
+                            <FXCollections fx:factory="observableArrayList">
+                                <String fx:value="Thread / Runnable" />
+                                <String fx:value="Thread / Runnable + CyclicBarrier" />
+                                <String fx:value="Thread / Runnable + Semaphore" />
+                                <String fx:value="ExecutorService + Callable / Future" />
+                                <String fx:value="Productor-consumidor + BlockingQueue" />
+                                <String fx:value="Productor-consumidor + wait() / notify()" />
+                                <String fx:value="ExecutorService + CountDownLatch" />
+                            </FXCollections>
+                        </items>
+                    </ComboBox>
+                    <VBox spacing="4.0" styleClass="card">
+                        <Label fx:id="lblAyudaTitulo" styleClass="principalText" text="A continuación: elige cómo se repartirán y coordinarán los bloques." />
+                    </VBox>
+                </VBox>
+            </HBox>
+
+            <!-- ===== PANEL 5: MONITOR DE EJECUCIÓN ===== -->
+            <VBox spacing="8.0" styleClass="card" VBox.vgrow="ALWAYS" fx:id="cajaMonitorConBloques">
+                <Label maxWidth="1.7976931348623157E308" styleClass="section-title" text="5. MONITOR DE EJECUCIÓN" />
+                <TableView fx:id="tablaMonitor" VBox.vgrow="ALWAYS">
+                    <columns>
+                        <TableColumn fx:id="colBloque" prefWidth="170.0" text="Bloque / tarea" />
+                        <TableColumn fx:id="colHilo" prefWidth="150.0" text="Hilo" />
+                        <TableColumn fx:id="colEstadoBenchBloques" prefWidth="130.0" text="Estado" />
+                        <TableColumn fx:id="colPrioridad" prefWidth="100.0" text="Prioridad" />
+                        <TableColumn fx:id="colResultado" prefWidth="160.0" text="Resultado parcial" />
+                        <TableColumn fx:id="colDuracion" prefWidth="100.0" text="Duración" />
+                    </columns>
+                    <columnResizePolicy>
+                        <TableView fx:constant="CONSTRAINED_RESIZE_POLICY" />
+                    </columnResizePolicy>
+                    <placeholder>
+                        <Label text="Pulsa Iniciar Ejecución para ver el monitor" />
+                    </placeholder>
+                </TableView>
+            </VBox>
+
+
             <!-- Panel 5: Monitor de procesos -->
-            <VBox spacing="8" VBox.vgrow="ALWAYS" styleClass="card">
+            <VBox spacing="8" VBox.vgrow="ALWAYS" styleClass="card" fx:id="cajaMonitor">
                 <HBox spacing="10" alignment="CENTER_LEFT">
                     <Label text="5. MONITOR DE PROCESOS" styleClass="section-title"/>
                     <Region HBox.hgrow="ALWAYS"/>
@@ -187,7 +276,7 @@
                 </HBox>
                 <TableView fx:id="tblProcesos" VBox.vgrow="ALWAYS">
                     <columnResizePolicy>
-                        <TableView fx:constant="CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN"/>
+                        <TableView fx:constant="CONSTRAINED_RESIZE_POLICY"/> <!-- CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN -->
                     </columnResizePolicy>
                     <placeholder>
                         <Label text="No hay procesos todavía"/>
