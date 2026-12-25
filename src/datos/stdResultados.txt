@@ -1,6 +1,13 @@
---- Resultados de ejecución ---
-Procesos ejecutados: 0
-Procesos finalizados: 0
-Procesos en ejecución: 0
+--- Resultados de ejecucion ---
+Procesos ejecutados: 2
+Procesos finalizados: 2
+Procesos en ejecucion: 0
 Procesos con error: 0
-Tiempo total (Último lote): 00:00:00.000
+Tiempo total (Ultimo lote): 00:00:00.113
+
+--- Procesos con bloques ---
+
+Procesos ejecutados con bloques: 10
+Procesos finalizados con bloques: 10
+Procesos en ejecucion con bloques: 0
+Procesos con error con bloques: 0

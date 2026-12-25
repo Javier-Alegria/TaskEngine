@@ -4,6 +4,8 @@ import com.taskengine.taskengine.Lanzador.Lanzador;
 import com.taskengine.taskengine.Lanzador.Lanzador.DestinoSalida;
 import com.taskengine.taskengine.Lanzador.Lanzador.Estado;
 import com.taskengine.taskengine.Lanzador.Lanzador.OrigenEntrada;
+import com.taskengine.taskengine.bloques.Bloque;
+import com.taskengine.taskengine.bloques.TecnicaThread;
 
 import javafx.animation.KeyFrame;
 import javafx.animation.Timeline;
@@ -20,6 +22,8 @@ import javafx.util.Duration;
 
 import java.io.File;
 import java.io.FileWriter;
+import java.io.BufferedReader;
+import java.io.FileReader;
 import java.io.IOException;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
@@ -70,6 +74,10 @@ public class MainController {
 
     private Thread monitor;
     private volatile boolean monitorActivo;
+    private final ObservableList<Bloque> bloquesMonitor = FXCollections.observableArrayList();
+    private TecnicaThread tecnicaBloques;
+    private Thread coordinadorBloques;
+    private Timeline refrescoBloques;
 
     // Panel 1
     @FXML private ComboBox<String> cmbTarea;
@@ -114,6 +122,15 @@ public class MainController {
     // Paneles 3 y 4 del Benchmark por Bloques
     @FXML private HBox cajaPanelesBenchBloques;
     @FXML private Button btnDetenerBloque;
+    @FXML private ComboBox<String> cmbPrioridad;
+    @FXML private ComboBox<String> cmbImplementacion;
+    @FXML private TableView<Bloque> tablaMonitor;
+    @FXML private TableColumn<Bloque, String> colBloque;
+    @FXML private TableColumn<Bloque, String> colHilo;
+    @FXML private TableColumn<Bloque, String> colEstadoBenchBloques;
+    @FXML private TableColumn<Bloque, Integer> colPrioridad;
+    @FXML private TableColumn<Bloque, Integer> colResultado;
+    @FXML private TableColumn<Bloque, Long> colDuracion;
 
     @FXML private VBox cajaMonitorConBloques;
 
@@ -163,6 +180,7 @@ public class MainController {
     @FXML
     private void initialize() {
         configurarTabla();
+        configurarTablaBloques();
         setHoraInicio();
         actualizarArchivos();
         actualizarEstadisticas();
@@ -186,6 +204,10 @@ public class MainController {
     /** Boton "Iniciar ejecucion" (panel 3). */
     @FXML
     private void iniciarEjecucion() {
+        if (BENCHMARK_BLOQUES.equals(cmbTarea.getValue())) {
+            iniciarBenchmarkBloques();
+            return;
+        }
         if (hayLoteEnCurso()) {
             avisar("Ya hay una ejecución en curso. Espera a que termine o detén los procesos.");
             return;
@@ -255,6 +277,102 @@ public class MainController {
         comprobarFinDeLote();
         actualizarEstadisticas();
         tblProcesos.refresh();
+    }
+
+    private void configurarTablaBloques() {
+        tablaMonitor.setItems(bloquesMonitor);
+        colBloque.setCellValueFactory(c -> new SimpleObjectProperty<>("B" + c.getValue().getNumero()
+                + " [" + c.getValue().getInicio() + "-" + c.getValue().getFin() + "]"));
+        colHilo.setCellValueFactory(c -> new SimpleObjectProperty<>(c.getValue().getNombreHilo()));
+        colEstadoBenchBloques.setCellValueFactory(c -> new SimpleObjectProperty<>(String.valueOf(c.getValue().getEstado())));
+        colPrioridad.setCellValueFactory(c -> new SimpleObjectProperty<>(c.getValue().getPrioridad()));
+        colResultado.setCellValueFactory(c -> new SimpleObjectProperty<>(c.getValue().getPrimos()));
+        colDuracion.setCellValueFactory(c -> new SimpleObjectProperty<>(c.getValue().getDuracionNs() / 1_000_000));
+    }
+
+    private void iniciarBenchmarkBloques() {
+        String error = null;
+        int n;
+        int cantidadBloques;
+        int cantidadHilos;
+        if (STDIN_FICHERO.equals(cmbStdin.getValue())) {
+            int[] valores = leerConfiguracionBloquesDesdeFichero();
+            if (valores == null) return;
+            n = valores[0]; cantidadBloques = valores[1]; cantidadHilos = valores[2];
+        } else {
+            error = validarConfiguracion(BENCHMARK_BLOQUES);
+            if (error != null) { avisar(error); return; }
+            try {
+                n = Integer.parseInt(txtLimiteN2.getText().trim());
+                cantidadBloques = Integer.parseInt(txtBloques.getText().trim());
+                cantidadHilos = Integer.parseInt(txtHilos.getText().trim());
+            } catch (NumberFormatException e) {
+                avisar("Indica N, bloques e hilos con números enteros válidos."); return;
+            }
+        }
+        if (!"Thread / Runnable".equals(cmbImplementacion.getValue())) {
+            avisar("No se puede inciar ejecución sin completar todos los campos");
+            return;
+        }
+        try {
+            int prioridad = Integer.parseInt(cmbPrioridad.getValue().substring(0, cmbPrioridad.getValue().indexOf(' ')));
+            if (n < 2 || cantidadBloques < 1 || cantidadHilos < 1) throw new NumberFormatException();
+            if (hayBenchmarkBloquesActivo()) { avisar("El benchmark por bloques ya está en ejecución."); return; }
+
+            bloquesMonitor.setAll(Bloque.dividir(n, cantidadBloques));
+            tecnicaBloques = new TecnicaThread(bloquesMonitor, cantidadHilos, prioridad);
+            btnDetenerBloque.setDisable(false);
+            txtStdout.clear(); txtStderr.clear();
+            txtStdout.setText("Benchmark por bloques en ejecución...");
+            iniciarContadorTiempoTotal();
+            refrescoBloques = new Timeline(new KeyFrame(Duration.millis(100), e -> tablaMonitor.refresh()));
+            refrescoBloques.setCycleCount(Timeline.INDEFINITE);
+            refrescoBloques.play();
+            coordinadorBloques = new Thread(() -> {
+                try {
+                    int total = tecnicaBloques.ejecutar();
+                    Platform.runLater(() -> txtStdout.setText("Total de números primos: " + total));
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                } finally {
+                    Platform.runLater(() -> {
+                        if (refrescoBloques != null) refrescoBloques.stop();
+                        tablaMonitor.refresh(); btnDetenerBloque.setDisable(true);
+                        if (contadorTiempoTotal != null) contadorTiempoTotal.stop();
+                    });
+                }
+            }, "coordinador-bloques");
+            coordinadorBloques.setDaemon(true);
+            coordinadorBloques.start();
+        } catch (NumberFormatException e) {
+            avisar("N debe ser al menos 2, y bloques e hilos deben ser enteros positivos.");
+        }
+    }
+
+    private int[] leerConfiguracionBloquesDesdeFichero() {
+        String ruta = txtFichero.getText().trim();
+        if (ruta.isEmpty()) { avisar("Selecciona el fichero de entrada."); return null; }
+        try (BufferedReader lector = new BufferedReader(new FileReader(ruta))) {
+            String lineaN = lector.readLine();
+            String lineaBloques = lector.readLine();
+            String lineaHilos = lector.readLine();
+            if (lineaN == null || lineaBloques == null || lineaHilos == null || lector.readLine() != null) {
+                avisar("El fichero debe contener exactamente 3 líneas: N, bloques y número de hilos.");
+                return null;
+            }
+            int n = Integer.parseInt(lineaN.trim());
+            int bloques = Integer.parseInt(lineaBloques.trim());
+            int hilos = Integer.parseInt(lineaHilos.trim());
+            if (n < 2 || bloques < 1 || hilos < 1) throw new NumberFormatException();
+            return new int[]{n, bloques, hilos};
+        } catch (IOException | NumberFormatException e) {
+            avisar("El fichero debe tener tres líneas con enteros válidos: N (mínimo 2), bloques e hilos (mínimo 1).");
+            return null;
+        }
+    }
+
+    private boolean hayBenchmarkBloquesActivo() {
+        return coordinadorBloques != null && coordinadorBloques.isAlive();
     }
 
     private void iniciarMonitor() {
@@ -557,7 +675,11 @@ public class MainController {
 
     @FXML
     private void detenerEjecucionBloque() {
-
+        if (tecnicaBloques != null) tecnicaBloques.detener();
+        if (coordinadorBloques != null) coordinadorBloques.interrupt();
+        if (refrescoBloques != null) refrescoBloques.stop();
+        btnDetenerBloque.setDisable(true);
+        tablaMonitor.refresh();
     }
 
     // =====================================================================
@@ -701,16 +823,18 @@ public class MainController {
 
         String tarea = cmbTarea.getValue();
         boolean esPipeline = PIPELINE.equals(tarea);
+        boolean esBenchBloques = BENCHMARK_BLOQUES.equals(tarea);
 
         mostrar(txtArchivoStdout, verStdout);
         mostrar(txtArchivoStderr, verStderr);
 
         // Panel 2: en modo fichero se pide la ruta; en modo stdin, el texto a enviar
-        mostrar(cajaFichero, modoFichero && !esPipeline );
-        mostrar(cajaTextoStdin, !modoFichero);
+        mostrar(cajaFichero, modoFichero && !esPipeline);
+        mostrar(cajaTextoStdin, !modoFichero && !esBenchBloques);
 
         // Limite N: solo con Prime Benchmark y stdin "Desde la aplicacion"
         mostrar(configPrimeBenchmark, PRIME_BENCHMARK.equals(tarea) && !modoFichero);
+        mostrar(configBenchBloques, esBenchBloques && !modoFichero);
     }
 
     private void actualizarTarea(String tarea) {
@@ -856,6 +980,22 @@ public class MainController {
                 "Procesos en ejecucion: " + procesosEnEjecucion + "\n" +
                 "Procesos con error: " + procesosConError + "\n" +
                 "Tiempo total (Ultimo lote): " + lblTiempoTotal.getText();
+
+        int bloquesEjecutados = tecnicaBloques == null ? 0 : bloquesMonitor.size();
+        int bloquesFinalizados = 0;
+        int bloquesEnEjecucion = 0;
+        int bloquesConError = 0;
+        for (Bloque bloque : bloquesMonitor) {
+            if (bloque.getEstado() == Bloque.Estado.FINALIZADO) bloquesFinalizados++;
+            else if (bloque.getEstado() == Bloque.Estado.EJECUTANDO) bloquesEnEjecucion++;
+            else if (bloque.getEstado() == Bloque.Estado.ERROR) bloquesConError++;
+        }
+
+        resultadosTexto += "\n\n--- Procesos con bloques ---\n\n" +
+                "Procesos ejecutados con bloques: " + bloquesEjecutados + "\n" +
+                "Procesos finalizados con bloques: " + bloquesFinalizados + "\n" +
+                "Procesos en ejecucion con bloques: " + bloquesEnEjecucion + "\n" +
+                "Procesos con error con bloques: " + bloquesConError;
 
         escribirFichero(ruta, resultadosTexto);
     }
