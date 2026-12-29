@@ -1,10 +1,13 @@
-package com.taskengine.taskengine.bloques;
+package com.taskengine.taskengine.bloques.ThreadRunnable;
+
+import com.taskengine.taskengine.bloques.Bloque;
+import com.taskengine.taskengine.bloques.TecnicaBloques;
 
 import java.util.ArrayList;
 import java.util.List;
 
 // La que repartira y esperara
-public class TecnicaThread {
+public class TecnicaThread implements TecnicaBloques {
     private final List<TareaBloques> tareas = new ArrayList<>();
     private final List<Thread> hilos = new ArrayList<>();
 

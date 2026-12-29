@@ -1,5 +1,7 @@
 package com.taskengine.taskengine.bloques;
 
+import com.taskengine.taskengine.bloques.ThreadRunnable.TecnicaThread;
+
 import java.util.List;
 
 public class MainPrueba {

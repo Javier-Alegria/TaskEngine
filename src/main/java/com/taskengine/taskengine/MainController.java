@@ -5,7 +5,9 @@ import com.taskengine.taskengine.Lanzador.Lanzador.DestinoSalida;
 import com.taskengine.taskengine.Lanzador.Lanzador.Estado;
 import com.taskengine.taskengine.Lanzador.Lanzador.OrigenEntrada;
 import com.taskengine.taskengine.bloques.Bloque;
-import com.taskengine.taskengine.bloques.TecnicaThread;
+import com.taskengine.taskengine.bloques.THCyclicBarrier.TecnicaThreadBarrier;
+import com.taskengine.taskengine.bloques.TecnicaBloques;
+import com.taskengine.taskengine.bloques.ThreadRunnable.TecnicaThread;
 
 import javafx.animation.KeyFrame;
 import javafx.animation.Timeline;
@@ -27,10 +29,7 @@ import java.io.FileReader;
 import java.io.IOException;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
-import java.util.ArrayDeque;
-import java.util.ArrayList;
-import java.util.Deque;
-import java.util.List;
+import java.util.*;
 
 import javafx.application.Platform;
 import java.lang.Thread;
@@ -75,7 +74,7 @@ public class MainController {
     private Thread monitor;
     private volatile boolean monitorActivo;
     private final ObservableList<Bloque> bloquesMonitor = FXCollections.observableArrayList();
-    private TecnicaThread tecnicaBloques;
+    private TecnicaBloques tecnicaBloques;
     private Thread coordinadorBloques;
     private Timeline refrescoBloques;
 
@@ -310,8 +309,15 @@ public class MainController {
                 avisar("Indica N, bloques e hilos con números enteros válidos."); return;
             }
         }
-        if (!"Thread / Runnable".equals(cmbImplementacion.getValue())) {
-            avisar("No se puede inciar ejecución sin completar todos los campos");
+        String implementacion = cmbImplementacion.getValue();
+
+        Set<String> implementacionesDisponibles = Set.of(
+                "Thread / Runnable",
+                "Thread / Runnable + CyclicBarrier"
+        );
+
+        if (!implementacionesDisponibles.contains(implementacion)){
+            avisar("Debes seleccionar una implementación disponible");
             return;
         }
         try {
@@ -320,7 +326,17 @@ public class MainController {
             if (hayBenchmarkBloquesActivo()) { avisar("El benchmark por bloques ya está en ejecución."); return; }
 
             bloquesMonitor.setAll(Bloque.dividir(n, cantidadBloques));
-            tecnicaBloques = new TecnicaThread(bloquesMonitor, cantidadHilos, prioridad);
+
+            tecnicaBloques = switch (implementacion) {
+                case "Thread / Runnable" ->
+                        new TecnicaThread(bloquesMonitor, cantidadHilos, prioridad);
+                case "Thread / Runnable + CyclicBarrier" ->
+                        new TecnicaThreadBarrier(bloquesMonitor, cantidadHilos, prioridad);
+                default -> throw new IllegalArgumentException(
+                        "Implementación no disponible: " + implementacion
+                );
+            };
+
             btnDetenerBloque.setDisable(false);
             txtStdout.clear(); txtStderr.clear();
             txtStdout.setText("Benchmark por bloques en ejecución...");

@@ -1,4 +1,6 @@
-package com.taskengine.taskengine.bloques;
+package com.taskengine.taskengine.bloques.ThreadRunnable;
+
+import com.taskengine.taskengine.bloques.Bloque;
 
 import java.util.ArrayList;
 import java.util.List;
